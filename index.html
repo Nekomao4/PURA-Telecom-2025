@@ -766,7 +766,7 @@ var $ = function(id){ return document.getElementById(id); };
 var app=$('app'), q=$('q'), clearBtn=$('clear'), chips=$('chips'), statusEl=$('status'), listEl=$('list'),
     reader=$('reader'), bar=$('bar'), crumb=$('crumb'), art=$('article');
 var state = { scope:'all', scopeCh:null, mode:'all', hist:false, rep:false, chap:'all', shown:60, cur:null, query:'', results:[], terms:[], hre:null };
-var openCh = {}, collapsedSub = {};
+var openCh = {}, expandedSub = {};
 
 /* ---------- search ---------- */
 function parseQuery(raw){
@@ -913,7 +913,7 @@ function chapterBody(c){
       if(open){ h += '</div></div>'; open=false; }
       last = s.sub;
       if(s.sub){
-        var key = c.num+'-'+s.sub, col = !!collapsedSub[key];
+        var key = c.num+'-'+s.sub, col = !expandedSub[key];
         h += '<div class="subgrp'+(col?' collapsed':'')+'" data-sub="'+key+'"><button type="button" class="subhead" aria-expanded="'+(!col)+'"><span class="schev">\u25B8</span><span>'+esc(subTitle(c.num,s.sub))+'</span><span class="count">'+cnt[s.sub]+'</span></button><div class="subbody">';
         open = true;
       }
@@ -925,8 +925,8 @@ function chapterBody(c){
 }
 function openSubFor(n){
   var s = BYN[n]; if(!s || !s.sub) return;
-  var key = s.ch+'-'+s.sub; if(!collapsedSub[key]) return;
-  delete collapsedSub[key];
+  var key = s.ch+'-'+s.sub; if(expandedSub[key]) return;
+  expandedSub[key] = true;
   var g = listEl.querySelector('.subgrp[data-sub="'+key+'"]');
   if(g){ g.classList.remove('collapsed'); var b = g.querySelector('.subhead'); if(b) b.setAttribute('aria-expanded','true'); }
 }
@@ -1127,8 +1127,8 @@ listEl.addEventListener('click', function(e){
   var more = e.target.closest('#more'); if(more){ state.shown += 60; renderResults(); return; }
   var sh = e.target.closest('.subhead'); if(sh){
     var g = sh.parentNode, key = g.dataset.sub;
-    if(collapsedSub[key]) delete collapsedSub[key]; else collapsedSub[key] = true;
-    g.classList.toggle('collapsed', !!collapsedSub[key]); sh.setAttribute('aria-expanded', !collapsedSub[key]);
+    if(expandedSub[key]) delete expandedSub[key]; else expandedSub[key] = true;
+    g.classList.toggle('collapsed', !expandedSub[key]); sh.setAttribute('aria-expanded', !!expandedSub[key]);
     return;
   }
   var r = e.target.closest('.res, .sec'); if(r){ go(r.dataset.n); return; }
