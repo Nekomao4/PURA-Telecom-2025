@@ -103,7 +103,7 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
 .sec.rep .ttl{color:var(--muted)}
 
 /* reader */
-.bar{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;padding:10px 20px;background:var(--surface);border-bottom:1px solid var(--rule);min-height:54px}
+.bar{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;padding:10px 20px;background:var(--surface);border-bottom:1px solid var(--rule);min-height:54px;flex-wrap:wrap}
 .bar .grow{flex:1;min-width:0;color:var(--muted);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .btn{border:1px solid var(--rule);background:var(--surface);border-radius:9px;padding:7px 12px;min-height:38px}
 .btn:hover{background:var(--accent-weak)}
@@ -149,6 +149,21 @@ details.hist p{margin:6px 0}
 .ex button:hover{background:var(--accent-weak)}
 .empty .small{font:13px/1.5 var(--sans);color:var(--muted)}
 
+.refbar{display:flex;flex-wrap:wrap;gap:8px;margin:2px 0 12px;font:13px var(--sans)}
+.refbtn{border:1px solid var(--rule);background:var(--paper);border-radius:999px;padding:5px 12px;color:var(--ink);min-height:32px}
+.refbtn:hover{background:var(--accent-weak)}
+.refbtn.zero{color:var(--muted)}
+.para.flash{background:var(--accent-weak);box-shadow:0 0 0 8px var(--accent-weak);border-radius:4px}
+.sheet{position:fixed;inset:0;z-index:30;display:flex;justify-content:flex-end;background:rgba(10,14,20,.38)}
+.sheet[hidden]{display:none}
+.sheet-panel{width:min(600px,100%);height:100%;background:var(--surface);display:flex;flex-direction:column;box-shadow:-8px 0 30px rgba(0,0,0,.2);padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+.sheet-head{display:flex;align-items:flex-start;gap:12px;padding:14px 16px 8px}
+.sheet-head h2{flex:1;margin:0;font:600 18px/1.3 var(--serif)}
+.sheet-tabs{padding:0 16px 8px}
+.sheet-body{flex:1;min-height:0;overflow:auto;padding:0 10px 24px;-webkit-overflow-scrolling:touch}
+.sheet-body h3{margin:16px 8px 4px;font:600 13px/1.3 var(--sans);color:var(--muted)}
+.sheet-note{margin:18px 8px 0;font:12.5px/1.45 var(--sans);color:var(--muted)}
+.ent-empty{margin:14px 8px;font:14px/1.5 var(--sans);color:var(--muted)}
 @media (max-width:899px){
   .app{grid-template-columns:1fr}
   .app[data-view="list"] .reader{display:none}
@@ -156,6 +171,7 @@ details.hist p{margin:6px 0}
   .back{display:inline-block}
   .doc{padding:20px 18px 56px;font-size:18px}
   .bar{padding:8px 12px}
+  .bar.hasret .grow{display:none}
 }
 </style>
 </head>
@@ -192,13 +208,23 @@ details.hist p{margin:6px 0}
   </aside>
   <main class="reader" id="reader" tabindex="-1">
     <div class="bar" id="bar" hidden>
-      <button class="btn back" id="back" type="button">Back</button>
+      <button class="btn back" id="back" type="button">Browse</button>
       <span class="grow" id="crumb"></span>
       <span class="find" id="find" hidden><button class="btn" id="fprev" type="button" aria-label="Previous match">Prev</button><span id="fcount" aria-live="polite"></span><button class="btn" id="fnext" type="button" aria-label="Next match">Next</button></span>
+      <button class="btn" id="ret" type="button" hidden></button>
+      <button class="btn" id="reflist" type="button" hidden>Reference list</button>
       <button class="btn" id="copy" type="button">Copy text</button>
     </div>
     <div id="article"></div>
   </main>
+</div>
+
+<div class="sheet" id="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+  <div class="sheet-panel">
+    <div class="sheet-head"><h2 id="sheet-title"></h2><button type="button" class="btn" id="sheet-x">Close</button></div>
+    <div class="sheet-tabs"><span class="seg" role="group" aria-label="Reference direction"><button type="button" id="t-in" aria-pressed="true">Referenced by</button><button type="button" id="t-out" aria-pressed="false">Cites</button></span></div>
+    <div class="sheet-body" id="sheet-body"></div>
+  </div>
 </div>
 
 <script id="data" type="application/json">
@@ -1005,7 +1031,7 @@ function refreshArticle(){
 }
 function secBlock(s, hre){
   var h = '<section class="secblock'+(s.rep?' is-rep':'')+'" id="sec-'+s.n.replace('.','-')+'" data-n="'+s.n+'">'
-    +'<h3><span class="secno">Sec. '+s.n+'.</span> '+hl(s.t,hre)+(s.rep?'<span class="badge">Repealed</span>':'')+'</h3>';
+    +'<h3><span class="secno">Sec. '+s.n+'.</span> '+hl(s.t,hre)+(s.rep?'<span class="badge">Repealed</span>':'')+'</h3>'+refBar(s);
   s.bodyParas.forEach(function(p){
     h += '<p class="para d'+p.d+(p.m?'':' nomk')+'">'+(p.m?'<span class="mk">'+esc(p.m)+'</span>':'')+'<span class="tx">'+inline(p.t,hre)+'</span></p>';
   });
@@ -1101,11 +1127,188 @@ window.addEventListener('hashchange', function(){
   else if(!location.hash && app.dataset.view==='read'){ app.dataset.view='list'; }
 });
 
+/* ---------- references between sections ---------- */
+var REFS = {}, CITES = {}, GREFS = {};
+(function(){
+  SECS.forEach(function(s){ REFS[s.n] = {direct:[], range:[]}; CITES[s.n] = {direct:[], ranges:[], groups:[]}; });
+  var RANGE = /^((?:\s*\([A-Za-z0-9\-]+\))*)\s*(?:-|\u2013|\u2014|through|to)\s*(?:Section\s+)?((?:5[1-9]|6[0-6])\.\d{3,5})/i;
+  var OTHER = /^[,\s]*(?:of\s+(?:the\s+)?)?(?:(?:[A-Z][\w]*|&)\s+){1,5}Code\b/;
+  var G1 = /\bSubchapters?\s+([A-Z](?:-\d+)?)\s*(?:,|of|in)\s*(?:this\s+title,\s*)?Chapter\s+(5[1-9]|6[0-6])(?![\d.])/g;
+  var G2 = /\bChapters?\s+((?:5[1-9]|6[0-6])(?:\s*(?:,|and|or)\s*(?:5[1-9]|6[0-6])(?![\d.]))*)(?![\d.])/g;
+  var seen = {};
+  SECS.forEach(function(s){
+    s.bodyParas.forEach(function(p, pi){
+      var text = p.t, m, re = /\b(5[1-9]|6[0-6])\.\d{3,5}\b/g;
+      while((m = re.exec(text))){
+        var a = m[0], A = BYN[a]; if(!A) continue;
+        var rm = text.slice(m.index+a.length, m.index+a.length+80).match(RANGE);
+        if(rm && BYN[rm[2]] && BYN[rm[2]].i > A.i && BYN[rm[2]].i - A.i <= 400){
+          var B = BYN[rm[2]], rlen = a.length + rm[0].length, rk = 'R|'+s.n+'|'+a+'|'+B.n;
+          if(!seen[rk]){
+            seen[rk] = 1; CITES[s.n].ranges.push({a:a, b:B.n, pi:pi, idx:m.index, len:rlen});
+            for(var k = A.i+1; k < B.i; k++){
+              var T = SECS[k]; if(T.n === s.n) continue;
+              var key = 'RT|'+s.n+'|'+T.n;
+              if(!seen[key]){ seen[key] = 1; REFS[T.n].range.push({n:s.n, pi:pi, idx:m.index, len:rlen}); }
+            }
+          }
+        }
+        if(a === s.n) continue;
+        var dk = 'D|'+s.n+'|'+a;
+        if(seen[dk]){ seen[dk][0].cnt++; seen[dk][1].cnt++; }
+        else {
+          var e1 = {n:s.n, pi:pi, idx:m.index, len:a.length, cnt:1}, e2 = {n:a, pi:pi, idx:m.index, len:a.length, cnt:1};
+          REFS[a].direct.push(e1); CITES[s.n].direct.push(e2); seen[dk] = [e1, e2];
+        }
+      }
+      var spans = [], g;
+      G1.lastIndex = 0;
+      while((g = G1.exec(text))){
+        var chn = g[2], sid = g[1];
+        spans.push([g.index, g.index + g[0].length]);
+        if(OTHER.test(text.slice(g.index + g[0].length, g.index + g[0].length + 60))) continue;
+        if(!CH[chn] || !CH[chn].subs.some(function(x){ return x.id === sid; })) continue;
+        var lbl = 'Subchapter '+sid+', Chapter '+chn, gk = 'GS|'+s.n+'|'+chn+'-'+sid;
+        if(seen[gk]) continue; seen[gk] = 1;
+        (GREFS['sub:'+chn+'-'+sid] = GREFS['sub:'+chn+'-'+sid] || []).push({n:s.n, pi:pi, idx:g.index, len:g[0].length, lbl:lbl});
+        CITES[s.n].groups.push({lbl:lbl, ch:chn, sub:sid, pi:pi, idx:g.index, len:g[0].length});
+      }
+      G2.lastIndex = 0;
+      while((g = G2.exec(text))){
+        var st = g.index, en = g.index + g[0].length;
+        if(spans.some(function(sp){ return st < sp[1] && en > sp[0]; })) continue;
+        if(OTHER.test(text.slice(en, en + 60))) continue;
+        (g[1].match(/\d+/g) || []).forEach(function(cn){
+          if(!CH[cn]) return;
+          var lb = 'Chapter '+cn, gk2 = 'GC|'+s.n+'|'+cn; if(seen[gk2]) return; seen[gk2] = 1;
+          (GREFS['ch:'+cn] = GREFS['ch:'+cn] || []).push({n:s.n, pi:pi, idx:st, len:g[0].length, lbl:lb});
+          CITES[s.n].groups.push({lbl:lb, ch:cn, sub:null, pi:pi, idx:st, len:g[0].length});
+        });
+      }
+    });
+  });
+})();
+function groupIn(n){
+  var s = BYN[n], arr = (GREFS['ch:'+s.ch] || []).concat(s.sub ? (GREFS['sub:'+s.ch+'-'+s.sub] || []) : []);
+  var by = {}, out = [];
+  arr.forEach(function(e){
+    if(e.n === n) return;
+    if(by[e.n]){ if(by[e.n].lbl.indexOf(e.lbl) < 0) by[e.n].lbl += ' and '+e.lbl; }
+    else { by[e.n] = {n:e.n, pi:e.pi, idx:e.idx, len:e.len, lbl:e.lbl}; out.push(by[e.n]); }
+  });
+  return out;
+}
+function inCount(n){
+  var set = {}; REFS[n].direct.concat(REFS[n].range, groupIn(n)).forEach(function(e){ set[e.n] = 1; });
+  return Object.keys(set).length;
+}
+function outCount(n){ var c = CITES[n]; return c.direct.length + c.ranges.length + c.groups.length; }
+function refBar(s){
+  var i = inCount(s.n), o = outCount(s.n);
+  return '<div class="refbar"><button type="button" class="refbtn'+(i?'':' zero')+'" data-kind="in" data-n="'+s.n+'">Referenced by '+i+'</button>'
+    + '<button type="button" class="refbtn'+(o?'':' zero')+'" data-kind="out" data-n="'+s.n+'">Cites '+o+'</button></div>';
+}
+function refSnip(srcN, pi, idx, len){
+  var t = BYN[srcN].bodyParas[pi].t, a = Math.max(0, idx-110), b = Math.min(t.length, idx+len+150);
+  if(a > 0){ var sp = t.indexOf(' ', a); if(sp > -1 && sp < idx) a = sp+1; }
+  if(b < t.length){ var sp2 = t.lastIndexOf(' ', b); if(sp2 > idx+len) b = sp2; }
+  return (a>0?'\u2026':'') + esc(t.slice(a,idx)) + '<mark>' + esc(t.slice(idx,idx+len)) + '</mark>' + esc(t.slice(idx+len,b)) + (b<t.length?'\u2026':'');
+}
+function entHtml(act, n, pi, subj, titleN, loc, snip){
+  var t = BYN[titleN];
+  return '<button type="button" class="res ent" data-act="'+act+'" data-n="'+n+'" data-pi="'+pi+'" data-subj="'+subj+'">'
+    + '<span class="top"><span class="num">Sec. '+t.n+'</span><span class="ttl">'+esc(t.t)+'</span></span>'
+    + '<span class="loc">'+esc(loc)+'</span>' + (snip ? '<p class="snip">'+snip+'</p>' : '') + '</button>';
+}
+function chLoc(n){ var c = BYN[n].ch; return 'Chapter '+c+' '+CH[c].title; }
+
+/* ---------- reference sheet ---------- */
+var sheet = $('sheet'), sheetBody = $('sheet-body');
+function openSheet(n, kind){
+  state.sheet = {n:n, kind:kind}; state.lastSheet = {n:n, kind:kind};
+  renderSheet(); sheet.hidden = false; sheetBody.scrollTop = 0; $('sheet-x').focus();
+}
+function closeSheet(){ sheet.hidden = true; state.sheet = null; }
+function renderSheet(){
+  var n = state.sheet.n, kind = state.sheet.kind, s = BYN[n], h = '';
+  $('sheet-title').textContent = 'Sec. '+n+'. '+s.t;
+  var i = inCount(n), o = outCount(n);
+  $('t-in').textContent = 'Referenced by ('+i+')'; $('t-out').textContent = 'Cites ('+o+')';
+  $('t-in').setAttribute('aria-pressed', kind === 'in'); $('t-out').setAttribute('aria-pressed', kind === 'out');
+  function sect(title, items){ return items.length ? '<h3>'+title+' ('+items.length+')</h3>'+items.join('') : ''; }
+  if(kind === 'in'){
+    var r = {direct:REFS[n].direct, range:REFS[n].range, group:groupIn(n)};
+    h += sect('Cite this section by number', r.direct.map(function(e){ return entHtml('para', e.n, e.pi, n, e.n, chLoc(e.n)+(e.cnt>1?' ('+e.cnt+' mentions)':''), refSnip(e.n,e.pi,e.idx,e.len)); }));
+    h += sect('Cite a range that includes it', r.range.map(function(e){ return entHtml('para', e.n, e.pi, n, e.n, chLoc(e.n), refSnip(e.n,e.pi,e.idx,e.len)); }));
+    h += sect('Cite its subchapter or chapter', r.group.map(function(e){ return entHtml('para', e.n, e.pi, n, e.n, chLoc(e.n)+' \u2014 cites '+e.lbl, refSnip(e.n,e.pi,e.idx,e.len)); }));
+    if(!i) h += '<p class="ent-empty">No other section in Subtitle C cites Sec. '+n+' by number, in a range, or by its chapter or subchapter.</p>';
+  } else {
+    var c = CITES[n];
+    h += sect('Sections it cites', c.direct.map(function(e){ return entHtml('sec', e.n, e.pi, n, e.n, chLoc(e.n)+(e.cnt>1?' ('+e.cnt+' mentions)':''), refSnip(n,e.pi,e.idx,e.len)); }));
+    h += sect('Ranges it cites', c.ranges.map(function(e){ return entHtml('sec', e.a, e.pi, n, e.a, 'Range: Sec. '+e.a+' to Sec. '+e.b, refSnip(n,e.pi,e.idx,e.len)); }));
+    h += sect('Chapters or subchapters it cites', c.groups.map(function(e){
+      return '<button type="button" class="res ent" data-act="'+(e.sub?'sub':'ch')+'" data-n="'+(e.sub ? e.ch+'-'+e.sub : e.ch)+'" data-pi="0" data-subj="'+n+'"><span class="top"><span class="num">'+esc(e.lbl)+'</span></span><p class="snip">'+refSnip(n,e.pi,e.idx,e.len)+'</p></button>';
+    }));
+    if(!o) h += '<p class="ent-empty">Sec. '+n+' does not cite another section, chapter or subchapter of Subtitle C by number.</p>';
+  }
+  h += '<p class="sheet-note">Only Subtitle C (Chapters 51 to 66) is searched. Citations from other parts of PURA, other codes and PUC rules do not appear, and wording such as \u201cthis chapter\u201d is not counted.</p>';
+  sheetBody.innerHTML = h;
+}
+$('sheet-x').addEventListener('click', closeSheet);
+sheet.addEventListener('click', function(e){ if(e.target === sheet) closeSheet(); });
+$('t-in').addEventListener('click', function(){ if(state.sheet){ state.sheet.kind = 'in'; state.lastSheet = {n:state.sheet.n, kind:'in'}; renderSheet(); sheetBody.scrollTop = 0; } });
+$('t-out').addEventListener('click', function(){ if(state.sheet){ state.sheet.kind = 'out'; state.lastSheet = {n:state.sheet.n, kind:'out'}; renderSheet(); sheetBody.scrollTop = 0; } });
+document.addEventListener('keydown', function(e){ if(e.key === 'Escape' && !sheet.hidden) closeSheet(); });
+
+/* ---------- jumping and returning ---------- */
+var retStack = [];
+function updateRet(){
+  var top = retStack[retStack.length-1], rb = $('ret'), rl = $('reflist');
+  rb.hidden = !top;
+  rl.hidden = !(top && top.via && state.lastSheet && top.via === 'sheet:'+state.lastSheet.n);
+  if(top) rb.textContent = 'Back to Sec. '+top.n;
+  bar.classList.toggle('hasret', !!top);
+}
+function clearReturn(){ retStack.length = 0; updateRet(); }
+function pushReturn(n, via){
+  if(!state.curCh) return;
+  var top = retStack[retStack.length-1];
+  if(via && top && top.via === via){ updateRet(); return; }
+  retStack.push({ch:state.curCh, top:reader.scrollTop, n:n, via:via}); if(retStack.length > 25) retStack.shift();
+  updateRet();
+}
+function popReturn(){
+  var r = retStack.pop(); if(!r) return;
+  if(state.curCh !== r.ch) showChapter(r.ch);
+  reader.scrollTop = r.top; updateRet();
+}
+function jumpToPara(n, pi){
+  var s = BYN[n]; if(!s) return;
+  if(state.curCh !== s.ch) showChapter(s.ch);
+  openSubFor(n); app.dataset.view = 'read';
+  var sec = document.getElementById('sec-'+n.replace('.','-')); if(!sec) return;
+  var ps = sec.querySelectorAll('.para'), el = ps[pi] || sec;
+  el.scrollIntoView({block:'center'}); markCurrent(n);
+  el.classList.add('flash'); setTimeout(function(){ el.classList.remove('flash'); }, 2600);
+}
+sheetBody.addEventListener('click', function(e){
+  var b = e.target.closest('.ent'); if(!b) return;
+  var act = b.dataset.act, n = b.dataset.n, subj = b.dataset.subj;
+  closeSheet(); pushReturn(subj, 'sheet:'+subj);
+  if(act === 'para') jumpToPara(n, +b.dataset.pi);
+  else if(act === 'sec') go(n);
+  else if(act === 'sub') goSub(n);
+  else if(act === 'ch') goChapter(n);
+  updateRet();
+});
+$('ret').addEventListener('click', popReturn);
+$('reflist').addEventListener('click', function(){ if(state.lastSheet) openSheet(state.lastSheet.n, state.lastSheet.kind); });
+
 /* ---------- events ---------- */
 var tmr;
 q.addEventListener('input', function(){ state.chap='all'; clearTimeout(tmr); tmr=setTimeout(applySearch,140); });
 q.addEventListener('keydown', function(e){
-  if(e.key==='Enter'){ clearTimeout(tmr); applySearch(); if(state.results.length){ go(state.results[0].s.n); } q.blur && 0; }
+  if(e.key==='Enter'){ clearTimeout(tmr); applySearch(); if(state.results.length){ clearReturn(); go(state.results[0].s.n); } q.blur && 0; }
   if(e.key==='Escape'){ q.value=''; applySearch(); }
 });
 clearBtn.addEventListener('click', function(){ q.value=''; state.chap='all'; applySearch(); q.focus(); });
@@ -1150,19 +1353,20 @@ listEl.addEventListener('click', function(e){
     g.classList.toggle('collapsed', !expandedSub[key]); sc.setAttribute('aria-expanded', !!expandedSub[key]);
     return;
   }
-  var sn = e.target.closest('.sname'); if(sn){ goSub(sn.closest('.subgrp').dataset.sub); return; }
-  var r = e.target.closest('.res, .sec'); if(r){ go(r.dataset.n); return; }
+  var sn = e.target.closest('.sname'); if(sn){ clearReturn(); goSub(sn.closest('.subgrp').dataset.sub); return; }
+  var r = e.target.closest('.res, .sec'); if(r){ clearReturn(); go(r.dataset.n); return; }
   var cv = e.target.closest('.chev'); if(cv){
     var c = cv.closest('.chapter'), num = c.dataset.ch; openCh[num] = !openCh[num];
     c.classList.toggle('open', !!openCh[num]); cv.setAttribute('aria-expanded', !!openCh[num]);
     if(openCh[num] && !c.querySelector('.sec')) c.querySelector('.chbody').innerHTML = chapterBody(CH[num]);
     return;
   }
-  var cn = e.target.closest('.chname'); if(cn){ goChapter(cn.closest('.chapter').dataset.ch); return; }
+  var cn = e.target.closest('.chname'); if(cn){ clearReturn(); goChapter(cn.closest('.chapter').dataset.ch); return; }
 });
 art.addEventListener('click', function(e){
+  var rb = e.target.closest('.refbtn'); if(rb){ openSheet(rb.dataset.n, rb.dataset.kind); return; }
   var ca = e.target.closest('a[data-ch]'); if(ca){ e.preventDefault(); goChapter(ca.dataset.ch); return; }
-  var a = e.target.closest('a[data-n]'); if(a){ e.preventDefault(); go(a.dataset.n); return; }
+  var a = e.target.closest('a[data-n]'); if(a){ e.preventDefault(); var sb = a.closest('.secblock'); pushReturn(sb ? sb.dataset.n : a.dataset.n, null); go(a.dataset.n); return; }
   var ex = e.target.closest('.ex button'); if(ex){ q.value = ex.dataset.q; state.chap='all'; applySearch(); var f=listEl.querySelector('.res'); if(f) go(f.dataset.n); }
 });
 $('back').addEventListener('click', function(){ app.dataset.view='list'; });
